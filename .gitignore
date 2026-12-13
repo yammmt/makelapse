@@ -1,0 +1,6 @@
+/01/
+*.mov
+/target/
+/gen/
+/bin/
+.DS_Store
