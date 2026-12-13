@@ -1,0 +1,25 @@
+{
+  "productName": "MakeLapse",
+  "version": "0.1.0",
+  "identifier": "dev.yammmt.makelapse",
+  "build": { "frontendDist": "ui" },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      { "title": "MakeLapse", "width": 640, "height": 715, "minWidth": 520, "minHeight": 640 }
+    ],
+    "security": {
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' data:",
+      "capabilities": [
+        { "identifier": "main", "windows": ["main"], "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"] }
+      ]
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["app"],
+    "externalBin": ["bin/ffmpeg"],
+    "resources": ["bin/FFmpeg-LICENSE.txt"],
+    "macOS": { "minimumSystemVersion": "14.0" }
+  }
+}
