@@ -180,6 +180,31 @@ mod tests {
     }
 
     #[test]
+    fn refuses_to_replace_an_existing_movie() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("existing.mov");
+        std::fs::write(&dest, b"existing").unwrap();
+        let seq = images::scan(Path::new("icons")).unwrap();
+        let opts = Settings {
+            fps: 24,
+            original: false,
+            metadata: false,
+            gps: false,
+        };
+        let err = encode(
+            Path::new("unused"),
+            &seq,
+            &opts,
+            &dest,
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap_err();
+        assert!(err.contains("同名"));
+        assert_eq!(std::fs::read(dest).unwrap(), b"existing");
+    }
+
+    #[test]
     #[ignore = "requires local photos and VideoToolbox"]
     fn local_movie() {
         let seq = images::scan(Path::new(&std::env::var("PHOTOS").unwrap())).unwrap();

@@ -135,6 +135,20 @@ mod tests {
         assert_eq!(hd_size([1080, 1920]), [1080, 1920]);
     }
     #[test]
+    fn decodes_pixels_and_handles_dotted_folder_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("test.01");
+        fs::create_dir(&folder).unwrap();
+        fs::copy("icons/icon.png", folder.join("1.png")).unwrap();
+        let seq = scan(&folder).unwrap();
+        assert_eq!(seq.output, dir.path().join("test.01.mov"));
+        assert_eq!(seq.count, 1);
+        let mut buf = vec![0; 64 * 64 * 4];
+        render(&seq.files[0], [64, 64], &mut buf).unwrap();
+        assert!(buf.as_chunks::<4>().0.iter().any(|px| px[0] > 0));
+    }
+
+    #[test]
     fn sorts_only_visible_photos_in_direct_children() {
         let dir = tempfile::tempdir().unwrap();
         for f in [
