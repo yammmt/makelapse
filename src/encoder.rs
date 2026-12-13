@@ -1,7 +1,9 @@
 use crate::images::{self, Photo, Sequence};
+use chrono::{DateTime, FixedOffset, Local, NaiveDateTime, SecondsFormat};
 use serde::Deserialize;
 use std::{
     io::Write,
+    os::fd::AsRawFd,
     path::Path,
     process::{Command, Stdio},
     sync::atomic::{AtomicBool, Ordering},
@@ -15,7 +17,40 @@ pub struct Settings {
     pub gps: bool,
 }
 
-fn tags(photo: &Photo, settings: &Settings) -> Vec<String> {
+unsafe extern "C" {
+    fn set_movie_birthtime(fd: i32, seconds: i64) -> i32;
+}
+
+fn set_created(file: &std::fs::File, date: DateTime<FixedOffset>) -> Result<(), String> {
+    // SAFETY: the open file owns this descriptor throughout the synchronous call.
+    if unsafe { set_movie_birthtime(file.as_raw_fd(), date.timestamp()) } != 0 {
+        return Err(format!(
+            "ファイルの作成日時を設定できません。{}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    Ok(())
+}
+
+fn capture_time(photo: &Photo, settings: &Settings) -> Option<DateTime<FixedOffset>> {
+    if !settings.metadata {
+        return None;
+    }
+    let date =
+        NaiveDateTime::parse_from_str(photo.date.as_deref()?.trim(), "%Y:%m:%d %H:%M:%S").ok()?;
+    match photo.offset.as_deref().map(str::trim) {
+        None | Some("") => Some(date.and_local_timezone(Local).single()?.fixed_offset()),
+        Some(offset) => date
+            .and_local_timezone(offset.parse::<FixedOffset>().ok()?)
+            .single(),
+    }
+}
+
+fn tags(
+    photo: &Photo,
+    settings: &Settings,
+    captured: Option<DateTime<FixedOffset>>,
+) -> Vec<String> {
     let mut tags = Vec::new();
     let mut add = |key: &str, value: &str| {
         tags.push(format!("com.apple.quicktime.{key}={}", value.trim()));
@@ -27,13 +62,10 @@ fn tags(photo: &Photo, settings: &Settings) -> Vec<String> {
         if let Some(model) = &photo.model {
             add("model", model);
         }
-        if let Some(date) = &photo.date
-            && let Some((day, time)) = date.split_once(' ')
-        {
-            let offset = photo.offset.as_deref().unwrap_or("");
+        if let Some(date) = captured {
             add(
                 "creationdate",
-                &format!("{}T{time}{offset}", day.replace(':', "-")),
+                &date.to_rfc3339_opts(SecondsFormat::Secs, false),
             );
         }
     }
@@ -41,6 +73,12 @@ fn tags(photo: &Photo, settings: &Settings) -> Vec<String> {
         && let Some(location) = &photo.location
     {
         add("location.ISO6709", location);
+    }
+    if let Some(date) = captured {
+        tags.push(format!(
+            "creation_time={}",
+            date.to_utc().to_rfc3339_opts(SecondsFormat::Secs, true)
+        ));
     }
     tags
 }
@@ -110,7 +148,8 @@ pub fn encode(
         "-f",
         "mov",
     ]);
-    for tag in tags(&sequence.first, settings) {
+    let captured = capture_time(&sequence.first, settings);
+    for tag in tags(&sequence.first, settings, captured) {
         cmd.arg("-metadata").arg(tag);
     }
     let mut child = cmd
@@ -148,6 +187,9 @@ pub fn encode(
     if !status.success() {
         return Err(format!("FFmpeg が終了しました。{status}"));
     }
+    if let Some(date) = captured {
+        set_created(temp.as_file(), date)?;
+    }
     temp.persist_noclobber(dest).map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -170,13 +212,48 @@ mod tests {
             gps: false,
         };
         assert_eq!(
-            tags(&photo, &opts),
-            ["com.apple.quicktime.creationdate=2026-12-12T20:46:44+09:00"]
+            tags(&photo, &opts, capture_time(&photo, &opts)),
+            [
+                "com.apple.quicktime.creationdate=2026-12-12T20:46:44+09:00",
+                "creation_time=2026-12-12T11:46:44Z"
+            ]
         );
         opts.metadata = false;
-        assert!(tags(&photo, &opts).is_empty());
+        assert!(capture_time(&photo, &opts).is_none());
+        assert!(tags(&photo, &opts, None).is_empty());
         opts.gps = true;
-        assert!(tags(&photo, &opts)[0].contains("ISO6709"));
+        assert!(tags(&photo, &opts, None)[0].contains("ISO6709"));
+    }
+
+    #[test]
+    fn finder_creation_time_survives_publish() {
+        let dir = tempfile::tempdir().unwrap();
+        let temp = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+        let date = DateTime::parse_from_rfc3339("2020-01-01T01:00:00+09:00").unwrap();
+        set_created(temp.as_file(), date).unwrap();
+        let dest = dir.path().join("test.mov");
+        temp.persist_noclobber(&dest).unwrap();
+        let created = dest.metadata().unwrap().created().unwrap();
+        assert_eq!(created, std::time::SystemTime::from(date));
+    }
+
+    #[test]
+    fn handles_missing_or_invalid_exif_dates() {
+        let opts = Settings {
+            fps: 30,
+            original: false,
+            metadata: true,
+            gps: false,
+        };
+        let mut photo = Photo::default();
+        assert!(capture_time(&photo, &opts).is_none());
+        photo.date = Some("0000:00:00 00:00:00".into());
+        assert!(capture_time(&photo, &opts).is_none());
+        photo.date = Some("2020:01:01 12:00:00".into());
+        let date = capture_time(&photo, &opts).unwrap();
+        assert_eq!(date.with_timezone(&Local).naive_local(), date.naive_local());
+        photo.offset = Some("+29:00".into());
+        assert!(capture_time(&photo, &opts).is_none());
     }
 
     #[test]

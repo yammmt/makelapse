@@ -1,5 +1,16 @@
 #import <Foundation/Foundation.h>
 #import <ImageIO/ImageIO.h>
+#include <sys/attr.h>
+#include <unistd.h>
+
+int set_movie_birthtime(int fd, int64_t seconds) {
+    struct attrlist attrs = {
+        .bitmapcount = ATTR_BIT_MAP_COUNT,
+        .commonattr = ATTR_CMN_CRTIME,
+    };
+    struct timespec date = { .tv_sec = seconds };
+    return fsetattrlist(fd, &attrs, &date, sizeof(date), 0);
+}
 
 static CGImageSourceRef source(const char *path) {
     NSURL *url = [NSURL fileURLWithPath:@(path)];
