@@ -1,3 +1,4 @@
+mod encoder;
 mod images;
 fn main() {
     tauri::Builder::default()
