@@ -1,0 +1,29 @@
+name: Test
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+      - name: Check formatting and JavaScript
+        run: |
+          cargo fmt --check
+          node --check ui/app.js
+          node --test tests/ui.test.mjs
+      - name: Build the bundled encoder
+        run: scripts/ffmpeg.sh
+      - name: Lint
+        run: cargo clippy --locked --release --all-targets -- -D warnings
+      - name: Test
+        run: cargo test --locked --release
+      - name: Build embedded frontend
+        run: cargo build --locked --release --features custom-protocol
